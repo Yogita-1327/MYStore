@@ -8,6 +8,7 @@ import Auth from './pages/Auth';
 import Orders from './pages/Orders';
 import Admin from './pages/Admin';
 import { useStore } from './context';
+import Toast from './components/Toast';
 
 function Private({ children, admin }) {
   const { user } = useStore();
@@ -24,6 +25,7 @@ export default function App() {
   return (
     <>
       <Header />
+      <Toast />
       <main>
         <Routes>
           <Route path="/" element={<Home />} />
