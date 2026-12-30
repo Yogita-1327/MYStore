@@ -1,10 +1,11 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, money } from '../api';
 import AddToCart from '../components/AddToCart';
 
 const PAGE_SIZE = 12;
+const FALLBACK_IMAGE = '/images/no-image.svg';
 
 const banners = [
   {
@@ -44,58 +45,47 @@ export default function Home() {
   const [minPrice, setMinPrice] = useState(
     params.get('minPrice') || ''
   );
-
   const [maxPrice, setMaxPrice] = useState(
     params.get('maxPrice') || ''
   );
 
   const query = params.toString();
+  const currentPage = Number(params.get('page') || 1);
 
-  // Sorting and pagination should not hide homepage.
   const hasFilters = Boolean(
     params.get('search') ||
     params.get('category') ||
     params.get('minPrice') ||
-    params.get('maxPrice')
+    params.get('maxPrice') ||
+    params.get('sort')
   );
 
-  const currentPage = Math.max(
-    1,
-    Number(params.get('page') || 1)
-  );
-
-  // =====================================
-  // LOAD CATEGORIES
-  // =====================================
-
+  // Load categories
   useEffect(() => {
-    let stale = false;
+    let cancelled = false;
 
-    async function loadCategories() {
-      try {
-        const result = await api('/products/categories');
-
-        if (!stale) {
-          setCategories(result);
+    api('/products/categories')
+      .then(data => {
+        if (!cancelled) {
+          setCategories(
+            Array.isArray(data)
+              ? data
+              : data.categories || []
+          );
         }
-      } catch (err) {
+      })
+      .catch(err => {
         console.error('Category loading error:', err);
-      }
-    }
-
-    loadCategories();
+      });
 
     return () => {
-      stale = true;
+      cancelled = true;
     };
   }, []);
 
-  // =====================================
-  // LOAD CATALOGUE PRODUCTS
-  // =====================================
-
+  // Load paginated catalogue
   useEffect(() => {
-    let stale = false;
+    let cancelled = false;
 
     async function loadProducts() {
       setLoading(true);
@@ -111,69 +101,52 @@ export default function Home() {
           `/products?${searchParams.toString()}`
         );
 
-        if (stale) return;
+        if (cancelled) return;
 
         setProducts(result.products || []);
         setPagination(result.pagination || null);
 
       } catch (err) {
-        if (!stale) {
-          setError(
-            err.message || 'Unable to load products'
-          );
-
+        if (!cancelled) {
+          setError(err.message || 'Unable to load products.');
           setProducts([]);
-          setPagination(null);
         }
       } finally {
-        if (!stale) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadProducts();
 
     return () => {
-      stale = true;
+      cancelled = true;
     };
   }, [query, currentPage]);
 
-  // =====================================
-  // LOAD PRODUCTS FOR HOMEPAGE
-  // =====================================
-
+  // Load homepage products
   useEffect(() => {
-    let stale = false;
+    let cancelled = false;
 
     async function loadHomepageProducts() {
       try {
-        const result = await api(
-          '/products?page=1&limit=250'
-        );
+        const result = await api('/products?page=1&limit=48');
 
-        if (!stale) {
+        if (!cancelled) {
           setAllProducts(result.products || []);
         }
       } catch (err) {
-        console.error(
-          'Homepage product loading error:',
-          err
-        );
+        console.error('Homepage products error:', err);
       }
     }
 
     loadHomepageProducts();
 
     return () => {
-      stale = true;
+      cancelled = true;
     };
   }, []);
 
-  // =====================================
-  // AUTOMATIC BANNER ROTATION
-  // =====================================
-
+  // Rotate promotional banners
   useEffect(() => {
     const timer = setInterval(() => {
       setActiveBanner(current =>
@@ -184,10 +157,7 @@ export default function Home() {
     return () => clearInterval(timer);
   }, []);
 
-  // =====================================
-  // URL PARAMETER UPDATE
-  // =====================================
-
+  // Update URL filters
   const update = (key, value) => {
     const next = new URLSearchParams(params);
 
@@ -197,31 +167,18 @@ export default function Home() {
       next.delete(key);
     }
 
-    // Preserve page when clicking Next or Previous.
-    if (key !== 'page') {
-      next.set('page', '1');
-    }
-
+    next.set('page', '1');
     setParams(next);
   };
 
-  // =====================================
-  // PRICE FILTER
-  // =====================================
-
+  // Price filter
   const applyPrice = () => {
     const min = minPrice.trim();
     const max = maxPrice.trim();
 
     if (
-      (min && (
-        !Number.isFinite(Number(min)) ||
-        Number(min) < 0
-      )) ||
-      (max && (
-        !Number.isFinite(Number(max)) ||
-        Number(max) < 0
-      )) ||
+      (min && (!Number.isFinite(Number(min)) || Number(min) < 0)) ||
+      (max && (!Number.isFinite(Number(max)) || Number(max) < 0)) ||
       (min && max && Number(min) > Number(max))
     ) {
       setError('Please enter a valid price range.');
@@ -232,103 +189,68 @@ export default function Home() {
 
     const next = new URLSearchParams(params);
 
-    if (min) {
-      next.set('minPrice', min);
-    } else {
-      next.delete('minPrice');
-    }
-
-    if (max) {
-      next.set('maxPrice', max);
-    } else {
-      next.delete('maxPrice');
-    }
+    min ? next.set('minPrice', min) : next.delete('minPrice');
+    max ? next.set('maxPrice', max) : next.delete('maxPrice');
 
     next.set('page', '1');
     setParams(next);
   };
 
-  // =====================================
-  // CLEAR FILTERS
-  // =====================================
-
+  // Clear filters
   const clearFilters = () => {
     setMinPrice('');
     setMaxPrice('');
     setError('');
-
     setParams(new URLSearchParams());
   };
 
-  // =====================================
-  // CATEGORY IMAGE
-  // Supports external AND local images.
-  // =====================================
-
-  const categoryImage = (category) => {
-    const product = allProducts.find(
-      item =>
-        item.category === category &&
-        typeof item.image_url === 'string' &&
-        item.image_url.trim() !== ''
-    );
-
-    return (
-      product?.image_url ||
-      '/images/no-image.svg'
-    );
-  };
-
-  // =====================================
-  // CATEGORY NAVIGATION
-  // =====================================
-
-  const goToCategory = (category) => {
+  // Navigate to category
+  const goToCategory = category => {
     setParams(
-      new URLSearchParams({
-        category,
-        page: '1'
-      })
+      new URLSearchParams({ category, page: '1' })
     );
   };
 
-  // =====================================
-  // FEATURED AND POPULAR PRODUCTS
-  // =====================================
+  // Find a usable product image for a category
+  const categoryImage = category => {
+    const product = allProducts.find(item =>
+      item.category?.toLowerCase() === category?.toLowerCase() &&
+      item.image_url
+    );
 
-  const featured = allProducts.slice(0, 8);
+    return product?.image_url || FALLBACK_IMAGE;
+  };
 
-  const popular = [...allProducts]
-    .sort(
-      (a, b) =>
-        Number(b.stock) - Number(a.stock)
-    )
-    .slice(0, 8);
+  // Homepage sections
+  const featured = useMemo(
+    () => allProducts.slice(0, 8),
+    [allProducts]
+  );
+
+  const popular = useMemo(
+    () => [...allProducts]
+      .sort(
+        (a, b) => Number(b.stock || 0) - Number(a.stock || 0)
+      )
+      .slice(0, 8),
+    [allProducts]
+  );
 
   const banner = banners[activeBanner];
 
   return (
-    <div className="mystore-home">
+    <main className="mystore-home">
 
-      {/* =================================
-          PROMOTIONAL HERO
-      ================================= */}
-
+      {/* HERO BANNER */}
       {!hasFilters && (
         <>
-
-          <section
-            className={`hero-banner ${banner.theme}`}
-          >
-
+          <section className={`hero-banner ${banner.theme}`}>
             <div className="hero-content">
-
               <span className="hero-tag">
                 WELCOME TO MYSTORE
               </span>
 
               <h1>{banner.title}</h1>
-
               <p>{banner.subtitle}</p>
 
               <button
@@ -339,15 +261,12 @@ export default function Home() {
                   } else {
                     document
                       .getElementById('featured-products')
-                      ?.scrollIntoView({
-                        behavior: 'smooth'
-                      });
+                      ?.scrollIntoView({ behavior: 'smooth' });
                   }
                 }}
               >
                 {banner.button} →
               </button>
-
             </div>
 
             <div className="hero-decoration">
@@ -357,114 +276,77 @@ export default function Home() {
             </div>
 
             <div className="hero-controls">
-
               {banners.map((item, index) => (
                 <button
                   key={item.title}
                   className={
-                    activeBanner === index
-                      ? 'active'
-                      : ''
+                    activeBanner === index ? 'active' : ''
                   }
-                  onClick={() =>
-                    setActiveBanner(index)
-                  }
+                  onClick={() => setActiveBanner(index)}
                   aria-label={`Show banner ${index + 1}`}
                 />
               ))}
-
             </div>
-
           </section>
 
-          {/* =================================
-              SHOP BY CATEGORY
-          ================================= */}
-
+          {/* SHOP BY CATEGORY */}
           <section className="home-section">
-
             <div className="section-heading">
-
               <div>
                 <h2>Shop by category</h2>
                 <p>
-                  Explore our product collections.
+                  Explore our collections and find what you love.
                 </p>
               </div>
-
             </div>
 
             <div className="category-grid">
-
               {categories.map(category => (
-
                 <button
                   key={category}
                   className="category-card"
-                  onClick={() =>
-                    goToCategory(category)
-                  }
+                  onClick={() => goToCategory(category)}
                 >
-
                   <img
                     src={categoryImage(category)}
-                    alt={category}
+                    alt={`${category} collection`}
                     loading="lazy"
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src =
-                        '/images/no-image.svg';
+                    onError={event => {
+                      event.currentTarget.onerror = null;
+                      event.currentTarget.src = FALLBACK_IMAGE;
                     }}
                   />
 
                   <strong>{category}</strong>
-
-                  <span>Explore →</span>
-
+                  <span>Explore collection →</span>
                 </button>
-
               ))}
-
             </div>
-
           </section>
 
-          {/* =================================
-              FEATURED PRODUCTS
-          ================================= */}
-
+          {/* FEATURED PRODUCTS */}
           <ProductSection
             title="Featured products"
-            subtitle="Discover products selected from our catalogue."
+            subtitle="Handpicked products from our catalogue."
             products={featured}
           />
 
-          {/* =================================
-              POPULAR PRODUCTS
-          ================================= */}
-
+          {/* POPULAR PRODUCTS */}
           <ProductSection
             title="Popular picks"
-            subtitle="Explore more products from MYStore."
+            subtitle="Discover more products worth exploring."
             products={popular}
           />
-
         </>
       )}
 
-      {/* =================================
-          MAIN PRODUCT CATALOGUE
-      ================================= */}
-
+      {/* PRODUCT CATALOGUE */}
       <section
         className="home-section"
         id="featured-products"
       >
-
         <div className="section-heading">
-
           <div>
-
             <h2>
               {hasFilters
                 ? 'Your search results'
@@ -476,17 +358,13 @@ export default function Home() {
                 ? `${pagination.totalProducts} products available`
                 : 'Browse the MYStore catalogue'}
             </p>
-
           </div>
-
         </div>
 
         <div className="catalogue-layout">
 
           {/* FILTER SIDEBAR */}
-
           <aside className="filter-panel">
-
             <h3>Filters</h3>
 
             <label htmlFor="category">
@@ -496,24 +374,17 @@ export default function Home() {
             <select
               id="category"
               value={params.get('category') || ''}
-              onChange={e =>
-                update('category', e.target.value)
+              onChange={event =>
+                update('category', event.target.value)
               }
             >
-
-              <option value="">
-                All categories
-              </option>
+              <option value="">All categories</option>
 
               {categories.map(category => (
-                <option
-                  key={category}
-                  value={category}
-                >
+                <option key={category} value={category}>
                   {category}
                 </option>
               ))}
-
             </select>
 
             <h4>Price range</h4>
@@ -523,8 +394,8 @@ export default function Home() {
               min="0"
               placeholder="Minimum price"
               value={minPrice}
-              onChange={e =>
-                setMinPrice(e.target.value)
+              onChange={event =>
+                setMinPrice(event.target.value)
               }
             />
 
@@ -533,8 +404,8 @@ export default function Home() {
               min="0"
               placeholder="Maximum price"
               value={maxPrice}
-              onChange={e =>
-                setMaxPrice(e.target.value)
+              onChange={event =>
+                setMaxPrice(event.target.value)
               }
             />
 
@@ -551,227 +422,188 @@ export default function Home() {
             >
               Clear filters
             </button>
-
           </aside>
 
           {/* PRODUCT RESULTS */}
-
           <div className="catalogue-content">
 
             <div className="catalogue-toolbar">
-
               <span>
                 Page {currentPage}
               </span>
 
               <select
-                value={params.get('sort') || 'newest'}
-                onChange={e =>
-                  update('sort', e.target.value)
-                }
                 aria-label="Sort products"
+                value={params.get('sort') || 'newest'}
+                onChange={event =>
+                  update('sort', event.target.value)
+                }
               >
-
-                <option value="newest">
-                  Newest
-                </option>
-
+                <option value="newest">Newest</option>
                 <option value="price_asc">
                   Price: Low to High
                 </option>
-
                 <option value="price_desc">
                   Price: High to Low
                 </option>
-
                 <option value="name_asc">
                   Name: A to Z
                 </option>
-
                 <option value="name_desc">
                   Name: Z to A
                 </option>
-
               </select>
-
             </div>
 
             {loading && (
-              <p>Loading products...</p>
+              <p className="loading-message">
+                Loading products...
+              </p>
             )}
 
             {error && (
-              <p className="error">{error}</p>
+              <p className="error">
+                {error}
+              </p>
             )}
 
-            {!loading &&
-              !error &&
-              products.length === 0 && (
-
+            {!loading && !error && products.length === 0 && (
               <div className="empty">
-
                 <h3>No products found</h3>
+                <p>Try changing your filters.</p>
 
                 <button onClick={clearFilters}>
                   Clear filters
                 </button>
-
               </div>
             )}
 
-            {!loading && !error && (
+            {!loading && !error && products.length > 0 && (
               <div className="grid">
-
                 {products.map(product => (
                   <ProductCard
                     key={product.id}
                     product={product}
                   />
                 ))}
-
               </div>
             )}
 
-            {/* =================================
-                PAGINATION
-            ================================= */}
-
+            {/* PAGINATION */}
             {!loading &&
               pagination &&
               pagination.totalPages > 1 && (
+                <div className="pagination">
+                  <button
+                    disabled={currentPage <= 1}
+                    onClick={() =>
+                      update('page', String(currentPage - 1))
+                    }
+                  >
+                    ← Previous
+                  </button>
 
-              <div className="pagination">
+                  <span>
+                    {pagination.currentPage} / {pagination.totalPages}
+                  </span>
 
-                <button
-                  disabled={currentPage <= 1}
-                  onClick={() =>
-                    update(
-                      'page',
-                      String(currentPage - 1)
-                    )
-                  }
-                >
-                  Previous
-                </button>
-
-                <span>
-                  Page {pagination.currentPage} of{' '}
-                  {pagination.totalPages}
-                </span>
-
-                <button
-                  disabled={
-                    currentPage >= pagination.totalPages
-                  }
-                  onClick={() =>
-                    update(
-                      'page',
-                      String(currentPage + 1)
-                    )
-                  }
-                >
-                  Next
-                </button>
-
-              </div>
-            )}
-
+                  <button
+                    disabled={
+                      currentPage >= pagination.totalPages
+                    }
+                    onClick={() =>
+                      update('page', String(currentPage + 1))
+                    }
+                  >
+                    Next →
+                  </button>
+                </div>
+              )}
           </div>
-
         </div>
-
       </section>
-
-    </div>
+    </main>
   );
 }
 
 
-// =====================================
-// REUSABLE PRODUCT CARD
-// =====================================
-
+// Reusable product card
 function ProductCard({ product }) {
   return (
     <article className="card">
+      <Link
+        to={`/product/${product.id}`}
+        className="product-card-link"
+      >
+        <div className="product-image-wrapper">
+          <img
+            src={product.image_url || FALLBACK_IMAGE}
+            alt={product.name || 'Product image'}
+            loading="lazy"
+            onError={event => {
+              event.currentTarget.onerror = null;
+              event.currentTarget.src = FALLBACK_IMAGE;
+            }}
+          />
+        </div>
 
-      <Link to={`/product/${product.id}`}>
-
-        <img
-          src={
-            product.image_url ||
-            '/images/no-image.svg'
-          }
-          alt={product.name}
-          loading="lazy"
-          onError={(e) => {
-            e.currentTarget.onerror = null;
-            e.currentTarget.src =
-              '/images/no-image.svg';
-          }}
-        />
+        <span className="product-category">
+          {product.category}
+        </span>
 
         <h3>{product.name}</h3>
 
+        {product.description && (
+          <p className="product-description">
+            {product.description.length > 100
+              ? `${product.description.slice(0, 100)}...`
+              : product.description}
+          </p>
+        )}
       </Link>
 
-      <span className="product-category">
-        {product.category}
-      </span>
-
-      <strong>
+      <strong className="product-price">
         {money(product.price)}
       </strong>
 
       <span className="stock-info">
-        {product.stock > 0
+        {Number(product.stock) > 0
           ? 'In stock'
           : 'Out of stock'}
       </span>
 
       <AddToCart product={product} />
-
     </article>
   );
 }
 
 
-// =====================================
-// REUSABLE PRODUCT CAROUSEL
-// =====================================
-
+// Reusable horizontal product section
 function ProductSection({
   title,
   subtitle,
   products
 }) {
-  if (!products.length) {
-    return null;
-  }
+  if (!products.length) return null;
 
   return (
     <section className="home-section">
-
       <div className="section-heading">
-
         <div>
           <h2>{title}</h2>
           <p>{subtitle}</p>
         </div>
-
       </div>
 
       <div className="product-carousel">
-
         {products.map(product => (
           <ProductCard
             key={product.id}
             product={product}
           />
         ))}
-
       </div>
-
     </section>
   );
 }
+

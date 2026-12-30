@@ -1,24 +1,38 @@
 
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useStore } from '../context';
 import { api } from '../api';
 
 export default function Header() {
   const { user, cart, logout } = useStore();
+
   const [text, setText] = useState('');
   const [categories, setCategories] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const count = cart.reduce((n, item) => n + item.quantity, 0);
+  const count = cart.reduce(
+    (total, item) => total + Number(item.quantity || 0),
+    0
+  );
 
   useEffect(() => {
     api('/products/categories')
-      .then(setCategories)
+      .then(data => {
+        setCategories(
+          Array.isArray(data) ? data : data.categories || []
+        );
+      })
       .catch(err => console.error('Category loading error:', err));
   }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+    setText(new URLSearchParams(location.search).get('search') || '');
+  }, [location.pathname, location.search]);
 
   const search = (e) => {
     e.preventDefault();
@@ -39,14 +53,22 @@ export default function Header() {
     setMenuOpen(false);
   };
 
+  const signOut = () => {
+    logout();
+    setMenuOpen(false);
+    navigate('/');
+  };
+
   return (
     <div className="site-header">
 
-      {/* MAIN HEADER */}
+      {/* TOP HEADER */}
       <header className="main-header">
 
-        <Link to="/" className="logo">
-          MY<span>Store</span>
+        <Link to="/" className="logo" aria-label="MYStore home">
+          <span className="logo-my">MY</span>
+          <span className="logo-store">Store</span>
+          <span className="logo-dot">.</span>
         </Link>
 
         <div className="delivery-info">
@@ -54,19 +76,18 @@ export default function Header() {
           <strong>India</strong>
         </div>
 
+        {/* SEARCH */}
         <form onSubmit={search} className="search">
+
           <select
-            aria-label="Search category"
-            onChange={(e) => {
-              if (e.target.value) {
-                navigate(
-                  `/?category=${encodeURIComponent(e.target.value)}`
-                );
-              }
+            aria-label="Choose category"
+            defaultValue=""
+            onChange={e => {
+              if (e.target.value) openCategory(e.target.value);
             }}
-            value=""
           >
             <option value="">All</option>
+
             {categories.map(category => (
               <option key={category} value={category}>
                 {category}
@@ -75,38 +96,56 @@ export default function Header() {
           </select>
 
           <input
+            type="search"
             value={text}
             onChange={e => setText(e.target.value)}
-            placeholder="Search MYStore products"
+            placeholder="Search for products, brands and more..."
             aria-label="Search products"
           />
 
-          <button type="submit" className="search-button">
-            <span>⌕</span>
+          <button type="submit" className="search-button" aria-label="Search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.8" cy="10.8" r="6.8" />
+              <path d="m16 16 5 5" />
+            </svg>
           </button>
+
         </form>
 
+        {/* HEADER ACTIONS */}
         <div className="header-actions">
 
-          <Link to={user ? '/orders' : '/login'} className="header-action">
+          <Link
+            to={user ? '/orders' : '/login'}
+            className="header-action"
+          >
             <span className="action-small">
               Hello, {user ? user.name : 'Sign in'}
             </span>
-            <strong>Account & Lists</strong>
+            <strong>{user ? 'My Account' : 'Account & Lists'}</strong>
           </Link>
 
           <Link to="/orders" className="header-action orders-link">
-            <span className="action-small">Returns</span>
-            <strong>& Orders</strong>
+            <span className="action-small">Track your</span>
+            <strong>Orders</strong>
           </Link>
 
           <Link to="/cart" className="cart-link">
-            <span className="cart-icon">🛒</span>
-            <span className="cart-count">{count}</span>
+            <span className="cart-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 3h2l2.5 12h11L21 7H5" />
+                <circle cx="9" cy="19" r="1.5" />
+                <circle cx="17" cy="19" r="1.5" />
+              </svg>
+              {count > 0 && (
+                <span className="cart-count">{count}</span>
+              )}
+            </span>
             <strong>Cart</strong>
           </Link>
 
         </div>
+
       </header>
 
       {/* SECONDARY NAVIGATION */}
@@ -114,15 +153,18 @@ export default function Header() {
 
         <button
           className={`all-menu-button ${menuOpen ? 'active' : ''}`}
-          onClick={() => setMenuOpen(!menuOpen)}
+          onClick={() => setMenuOpen(open => !open)}
           aria-expanded={menuOpen}
+          aria-label="Toggle department menu"
         >
-          ☰ All
+          <span>☰</span> All Categories
         </button>
 
         <Link to="/?sort=price_asc">Today's Deals</Link>
 
-        {categories.slice(0, 6).map(category => (
+        <Link to="/">Home</Link>
+
+        {categories.slice(0, 5).map(category => (
           <button
             key={category}
             onClick={() => openCategory(category)}
@@ -132,27 +174,21 @@ export default function Header() {
           </button>
         ))}
 
-        <Link to="/orders">Customer Orders</Link>
+        <Link to="/orders">My Orders</Link>
 
         {user?.role === 'admin' && (
           <Link to="/admin">Admin Dashboard</Link>
         )}
 
         {user && (
-          <button
-            className="nav-logout"
-            onClick={() => {
-              logout();
-              navigate('/');
-            }}
-          >
-            Sign out
+          <button className="nav-logout" onClick={signOut}>
+            Sign Out
           </button>
         )}
 
       </nav>
 
-      {/* DEPARTMENT MEGA MENU */}
+      {/* DEPARTMENT MENU */}
       {menuOpen && (
         <>
           <div
@@ -160,11 +196,18 @@ export default function Header() {
             onClick={() => setMenuOpen(false)}
           />
 
-          <div className="mega-menu">
+          <aside className="mega-menu">
 
             <div className="mega-menu-heading">
-              <h3>Shop by Department</h3>
-              <button onClick={() => setMenuOpen(false)}>
+              <div>
+                <span>MYStore COLLECTIONS</span>
+                <h3>Shop by Department</h3>
+              </div>
+
+              <button
+                onClick={() => setMenuOpen(false)}
+                aria-label="Close menu"
+              >
                 ✕
               </button>
             </div>
@@ -190,10 +233,10 @@ export default function Header() {
 
             <div className="mega-footer">
               <strong>Welcome to MYStore!</strong>
-              <p>Discover products across all your favourite categories.</p>
+              <p>Discover something you will love.</p>
             </div>
 
-          </div>
+          </aside>
         </>
       )}
 
